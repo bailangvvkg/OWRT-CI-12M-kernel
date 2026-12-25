@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 VIKINGYFY
+
 #云编译公用核心
 name: WRT-CORE
 
@@ -39,7 +42,8 @@ on:
         type: string
       WRT_TEST:
         required: false
-        type: string
+        default: false
+        type: boolean
 
 env:
   GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
@@ -60,101 +64,37 @@ jobs:
   core:
     name: ${{inputs.WRT_SOURCE}}
     runs-on: ubuntu-latest
+    outputs:
+      cache_prefix: ${{steps.initialize-values.outputs.cache_prefix}}
+      cache_key: ${{steps.clone-code.outputs.cache_key}}
     steps:
+      - name: Checkout Projects
+        uses: actions/checkout@main
 
-      # - name: Checkout Projects
-      #   uses: actions/checkout@main
-
-      - name: Check Server Performance(检查服务器性能)
-        run: |
-          echo "警告⚠"
-          echo "分配的服务器性能有限，若选择的插件过多，务必注意CPU性能！"
-          echo -e "已知CPU型号（降序）：7763，8370C，8272CL，8171M，E5-2673 \n"
-          echo "--------------------------CPU信息--------------------------"
-          echo "CPU物理数量：$(cat /proc/cpuinfo | grep "physical id" | sort | uniq | wc -l)"
-          echo -e "CPU核心信息：$(cat /proc/cpuinfo | grep name | cut -f2 -d: | uniq -c) \n"
-          echo "--------------------------内存信息--------------------------"
-          echo "已安装内存详细信息："
-          echo -e "$(sudo lshw -short -C memory | grep GiB) \n"
-          echo "--------------------------硬盘信息--------------------------"
-          echo "硬盘数量：$(ls /dev/sd* | grep -v [1-9] | wc -l)" && df -hT
-
-      - name: Free Disk Space(清理磁盘空间)
-        uses: endersonmenezes/free-disk-space@v3  # Use @main for latest, @v3 for stable
-        with:
-          remove_android: true
-          remove_dotnet: true
-          remove_haskell: true
-          # 保留 tool cache：上游 prepare-build-host.sh 需要 runner 自带的 Go
-          remove_tool_cache: false
-          remove_swap: true
-          remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
-          remove_packages_one_command: true
-          remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/local/aws-sam-cli /usr/share/gradle"
-          rm_cmd: "rm"  # Use 'rmz' for faster deletion (default: 'rm')
-          rmz_version: "3.1.1"  # Required when rm_cmd is 'rmz'
-          testing: false
-
-      # - name: Free Disk Space (清理磁盘空间Ubuntu)
-      #   uses: jlumbroso/free-disk-space@main
-      #   with:
-      #     # this might remove tools that are actually needed,
-      #     # if set to "true" but frees about 6 GB
-      #     tool-cache: false
-          
-      #     # all of these default to true, but feel free to set to
-      #     # "false" if necessary for your workflow
-      #     android: true
-      #     dotnet: true
-      #     haskell: true
-      #     large-packages: true
-      #     docker-images: true
-      #     swap-storage: true
-
-      - name: Initialization Environment(安装依赖环境)
+      - name: Initialization Environment
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get -yqq purge firefox
+          # Install build dependencies without upgrading unrelated runner services.
           sudo apt-get -yqq update
-          sudo apt-get -yqq full-upgrade
-          sudo apt-get -yqq autoremove --purge
-          sudo apt-get -yqq autoclean
-          sudo apt-get -yqq clean
-
-          # 上游统一改用发行版 host LLVM（prepare-build-host.sh 以 llvm-config 定位 BPF 工具链），
-          # 不再从 apt.llvm.org 装 LLVM 21，避免 llvm-config 与 clang 版本错位。
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential bzip2 ca-certificates ccache clang \
             cmake cpio curl device-tree-compiler dos2unix file flex \
             g++-multilib gawk gcc-multilib genisoimage gettext git jq \
-            libbpf-dev libclang-dev libdw-dev libelf-dev libfuse-dev \
-            libncurses-dev libssl-dev lld \
+            libbpf-dev libclang-dev libdw-dev libelf-dev libncurses-dev libssl-dev lld \
             llvm ninja-build patch perl pkgconf python3 python3-cryptography \
             python3-dev python3-packaging python3-pyelftools python3-setuptools qemu-utils rsync swig \
             unzip wget xz-utils zlib1g-dev zstd
+          sudo apt-get clean
 
           sudo timedatectl set-timezone "Asia/Shanghai"
 
-          echo "OPENWRT_PATH=$PWD" >> $GITHUB_ENV
+          sudo mkdir -p /mnt/build_wrt
+          sudo chown "$USER:$USER" /mnt/build_wrt
+          sudo ln -s /mnt/build_wrt "$GITHUB_WORKSPACE/wrt"
 
-          # sudo mkdir -p /mnt/build_wrt
-          # sudo chown $USER:$USER /mnt/build_wrt
-          # sudo ln -s /mnt/build_wrt $GITHUB_WORKSPACE/wrt
-          
-      - name: Combine Disks(合并磁盘)
-        uses: easimon/maximize-build-space@master
-        with:
-          swap-size-mb: 2048
-          temp-reserve-mb: 2048
-          root-reserve-mb: 16384
-          remove-codeql: true
-          remove-docker-images: true
-
-      - name: Checkout Projects(拉取云编译仓库(本仓库)脚本)
-        uses: actions/checkout@main
-
-      - name: Initialization Values(初始化变量)
+      - name: Initialization Values
+        id: initialize-values
         run: |
           WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[^=_]+(?=\=y)' "./Config/$WRT_CONFIG.txt")
           WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[^=_]+(?=\=y)" "./Config/$WRT_CONFIG.txt")
@@ -178,94 +118,59 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "cache_prefix=$WRT_CACHE_PREFIX" >> "$GITHUB_OUTPUT"
 
-          sudo mkdir -p $OPENWRT_PATH/build_wrt
-          sudo chown $USER:$USER $OPENWRT_PATH/build_wrt
-          sudo ln -s $OPENWRT_PATH/build_wrt $GITHUB_WORKSPACE/wrt
-
-          mkdir -p \
-            $GITHUB_WORKSPACE/.cache/go-build \
-            $GITHUB_WORKSPACE/.cache/go-mod \
-            $GITHUB_WORKSPACE/.cargo \
-            $GITHUB_WORKSPACE/.local/share \
-            $GITHUB_WORKSPACE/.npm \
-            $GITHUB_WORKSPACE/.pnpm \
-            $GITHUB_WORKSPACE/.pnpm-store \
-            $GITHUB_WORKSPACE/.tmp
-
-          {
-            echo "TMPDIR=$GITHUB_WORKSPACE/.tmp"
-            echo "XDG_CACHE_HOME=$GITHUB_WORKSPACE/.cache"
-            echo "XDG_DATA_HOME=$GITHUB_WORKSPACE/.local/share"
-            echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo"
-            # 不覆盖 RUSTUP_HOME：runner 预装的 stable 工具链在 $HOME/.rustup，
-            # 指到工作区空目录会导致 rustup 报 "no active toolchain"。
-            echo "GOCACHE=$GITHUB_WORKSPACE/.cache/go-build"
-            echo "GOMODCACHE=$GITHUB_WORKSPACE/.cache/go-mod"
-            echo "npm_config_cache=$GITHUB_WORKSPACE/.npm"
-            echo "npm_config_store_dir=$GITHUB_WORKSPACE/.pnpm-store"
-            echo "PNPM_HOME=$GITHUB_WORKSPACE/.pnpm"
-          } >> $GITHUB_ENV
-
-      - name: Clone Code(拉取编译的固件源码)
+      - name: Clone Code
+        id: clone-code
         run: |
           git clone --depth=1 --single-branch --branch $WRT_BRANCH $WRT_REPO ./wrt/
 
-          cd ./wrt/ && echo "WRT_HASH=$(git log -1 --pretty=format:'%h')" >> $GITHUB_ENV
+          cd ./wrt/
+          WRT_HASH=$(git rev-parse HEAD)
+          echo "WRT_HASH=$WRT_HASH" >> $GITHUB_ENV
+          echo "WRT_CACHE_KEY=$WRT_CACHE_PREFIX-$WRT_HASH" >> $GITHUB_ENV
+          echo "cache_key=$WRT_CACHE_PREFIX-$WRT_HASH" >> "$GITHUB_OUTPUT"
 
           # GitHub Action 移除国内下载源
           PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
           if [ -f "$PROJECT_MIRRORS_FILE" ]; then
-            sed -i '/.cn\//d; /tencent/d; /aliyun/d' "$PROJECT_MIRRORS_FILE"
+            jq -e --tab 'del(.[][] | select(test(".cn/|tencent|aliyun")))' \
+              "$PROJECT_MIRRORS_FILE" > "$PROJECT_MIRRORS_FILE.tmp"
+            mv -- "$PROJECT_MIRRORS_FILE.tmp" "$PROJECT_MIRRORS_FILE"
           fi
 
       - name: Check Scripts
         run: |
           find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
 
-      - name: Check Caches(将所有的rxt sh后缀文件全部赋予执行权限)
-        id: check-cache
-        if: env.WRT_TEST != 'true'
-        uses: actions/cache@main
+      - name: Restore Build Cache
+        id: cache-restore
+        if: ${{ !inputs.WRT_TEST }}
+        uses: actions/cache/restore@main
         with:
-          key: ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}-${{env.WRT_HASH}}
-          restore-keys: ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}
+          key: ${{env.WRT_CACHE_KEY}}
+          restore-keys: ${{env.WRT_CACHE_PREFIX}}-
           path: |
             ./wrt/.ccache
             ./wrt/staging_dir/host*
             ./wrt/staging_dir/tool*
 
-      - name: Update Caches(更新缓存)
-        if: env.WRT_TEST != 'true'
+      - name: Prepare Restored Build Cache
+        if: ${{ !inputs.WRT_TEST && steps.cache-restore.outputs.cache-matched-key != '' }}
         run: |
-          if [ -d "./wrt/staging_dir" ]; then
-            find "./wrt/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
-              find "$DIR" -type f -exec touch {} +
-            done
+          find "./wrt/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
+            find "$DIR" -type f -exec touch {} +
+          done
+          mkdir -p ./wrt/tmp
+          echo "1" > ./wrt/tmp/.build
+          echo "restored build cache: ${{steps.cache-restore.outputs.cache-matched-key}}"
 
-            mkdir -p ./wrt/tmp && echo "1" > ./wrt/tmp/.build
-
-            echo "toolchain skiped done!"
-          else
-            echo "caches missed!"
-          fi
-
-          if ${{steps.check-cache.outputs.cache-hit != 'true'}}; then
-            CACHE_LIST=$(gh cache list --key "$WRT_CONFIG-$WRT_INFO" | cut -f 1)
-            for CACHE_KEY in $CACHE_LIST; do
-              gh cache delete $CACHE_KEY
-            done
-
-            echo "caches cleanup done!"
-          fi
-
-      - name: Update Feeds(更新软件包)
+      - name: Update Feeds
         run: |
           cd ./wrt/
 
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Custom Packages(自定义软件包)
+      - name: Custom Packages
         run: |
           cd ./wrt/
 
@@ -273,7 +178,7 @@ jobs:
           $GITHUB_WORKSPACE/Scripts/Handles.sh
           $GITHUB_WORKSPACE/.github/scripts/prepare-i2c-tools.sh
 
-      - name: Custom Settings(自定义设置)
+      - name: Custom Settings
         run: |
           cd ./wrt/
 
@@ -288,35 +193,15 @@ jobs:
 
           make defconfig -j$(nproc) && make clean -j$(nproc)
 
-      - name: Prepare Rust Toolchain(准备 Rust 工具链)
-        if: env.WRT_TEST != 'true'
-        run: |
-          cd ./wrt/
-
-          # 保险：若 RUSTUP_HOME/CARGO_HOME 被指向空的工件目录，rustup 会报
-          # "no active toolchain"，这里回落到 runner 预装的用户级工具链。
-          if ! rustup show active-toolchain >/dev/null 2>&1; then
-            export RUSTUP_HOME="$HOME/.rustup"
-            export CARGO_HOME="$HOME/.cargo"
-            rustup show active-toolchain
-          fi
-
-          $GITHUB_WORKSPACE/.github/scripts/prepare-rust.sh
-
-          # luci-app-lanspeed（Rust/Aya）编译时用 -Z build-std，需要 rust-src
-          RUST_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')
-          rustup component add --toolchain "$RUST_TOOLCHAIN" rust-src
-          test -d "$(rustup run "$RUST_TOOLCHAIN" rustc --print sysroot)/lib/rustlib/src/rust/library"
-
-      - name: Download Packages(下载软件包依赖)
-        if: env.WRT_TEST != 'true'
+      - name: Download Packages
+        if: ${{ !inputs.WRT_TEST }}
         run: |
           cd ./wrt/
 
           make download -j$(nproc)
 
-      - name: Compile Firmware(编译固件)
-        if: env.WRT_TEST != 'true'
+      - name: Compile Firmware
+        if: ${{ !inputs.WRT_TEST }}
         run: |
           cd ./wrt/
 
@@ -324,16 +209,16 @@ jobs:
           make -j$(nproc) BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" || \
             make -j1 V=s BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv"
 
-      - name: Collect Build Reports(收集构建报告)
-        if: always() && env.WRT_TEST != 'true'
+      - name: Collect Build Reports
+        if: ${{ !inputs.WRT_TEST && always() }}
         continue-on-error: true
         run: |
           cd ./wrt/
 
           $GITHUB_WORKSPACE/.github/scripts/collect-build-reports.sh
 
-      - name: Upload Build Reports(上传构建报告)
-        if: always() && env.WRT_TEST != 'true'
+      - name: Upload Build Reports
+        if: ${{ !inputs.WRT_TEST && always() }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -342,7 +227,7 @@ jobs:
           retention-days: 7
 
       - name: Verify Pure nftables(纯nft防火墙校验)
-        if: env.WRT_TEST != 'true'
+        if: ${{ !inputs.WRT_TEST }}
         run: |
           cd ./wrt/
 
@@ -374,7 +259,17 @@ jobs:
 
           echo "纯 nftables 校验通过 ✅（无 iptables 兼容层，LuCI 不再报「检测到旧版规则」）"
 
-      - name: Machine Information(机器信息)
+      - name: Save Build Cache
+        if: ${{ !inputs.WRT_TEST && success() && steps.cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@main
+        with:
+          key: ${{env.WRT_CACHE_KEY}}
+          path: |
+            ./wrt/.ccache
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+
+      - name: Machine Information
         run: |
           cd ./wrt/
 
@@ -386,24 +281,22 @@ jobs:
           du -h --max-depth=1
           echo "======================="
 
-      - name: Package Firmware(打包固件)
+      - name: Package Firmware
         run: |
           cd ./wrt/ && mkdir ./upload/
 
           cp -f ./.config ./upload/Config-"$WRT_CONFIG"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_DATE".txt
 
-          if [[ $WRT_TEST != 'true' ]]; then
+          if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
             echo "WRT_LIST=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^luci-(app|theme)[^ ]*' {} \; | tr '\n' ' ')" >> $GITHUB_ENV
-
-            echo "NSS_FIRMWARE_VERSION=$(grep -oP '^CONFIG_NSS_FIRMWARE_VERSION_\K[\d_]+(?==y)' .config | sed 's/_/./g')" >> $GITHUB_ENV
 
             find ./bin/targets/ -iregex ".*\(buildinfo\|json\|sha256sums\|packages\)$" -exec rm -rf {} +
 
             for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_TARGET*") ; do
               EXT=$(basename $FILE | cut -d '.' -f 2-)
               NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_TARGET\).*")
-              NEW_FILE="$WRT_INFO"-"$WRT_BRANCH"-"$NAME"-"$WRT_DATE"."$EXT"
+              NEW_FILE="$NAME"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_WIFI"-"$WRT_DATE"."$EXT"
               mv -f $FILE ./upload/$NEW_FILE
             done
 
@@ -412,7 +305,7 @@ jobs:
             make clean -j$(nproc)
           fi
 
-      - name: Release Firmware(发布固件)
+      - name: Release Firmware
         uses: softprops/action-gh-release@master
         with:
           tag_name: ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}-${{env.WRT_BRANCH}}-${{env.WRT_DATE}}
@@ -437,7 +330,45 @@ jobs:
             WIFI名称：${{env.WRT_SSID}}
             WIFI密码：${{env.WRT_WORD}}
 
-            NSS版本：${{env.NSS_FIRMWARE_VERSION}}
-
             内核版本：${{env.WRT_KVER}}
             插件列表：${{env.WRT_LIST}}
+
+  cache-rollover:
+    name: Roll cache generations
+    needs: core
+    if: ${{ !inputs.WRT_TEST && needs.core.result == 'success' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: wrt-cache-rollover-${{github.ref}}-${{needs.core.outputs.cache_prefix}}
+      cancel-in-progress: false
+    env:
+      GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+      GH_REPO: ${{github.repository}}
+      WRT_CACHE_PREFIX: ${{needs.core.outputs.cache_prefix}}
+      WRT_CACHE_KEY: ${{needs.core.outputs.cache_key}}
+    steps:
+      - name: Roll Build Cache
+        run: |
+          set -euo pipefail
+
+          CURRENT_CACHE_KEYS=$(gh cache list --repo "$GH_REPO" --key "$WRT_CACHE_KEY" --ref "$GITHUB_REF" --limit 100 --json key --jq '.[].key')
+          CURRENT_CACHE_FOUND=0
+          while IFS= read -r CACHE_KEY; do
+            if [ "$CACHE_KEY" = "$WRT_CACHE_KEY" ]; then
+              CURRENT_CACHE_FOUND=1
+              break
+            fi
+          done <<< "$CURRENT_CACHE_KEYS"
+
+          if [ "$CURRENT_CACHE_FOUND" -ne 1 ]; then
+            echo "skip cache rollover: current cache is not available yet"
+            exit 0
+          fi
+
+          gh cache list --repo "$GH_REPO" --key "$WRT_CACHE_PREFIX-" --ref "$GITHUB_REF" --limit 100 --json id,key --jq '.[] | [.id, .key] | @tsv' |
+            while IFS=$'\t' read -r CACHE_ID CACHE_KEY; do
+              [ -n "$CACHE_ID" ] || continue
+              [ "$CACHE_KEY" = "$WRT_CACHE_KEY" ] && continue
+              gh cache delete "$CACHE_ID" --repo "$GH_REPO" ||
+                echo "warning: failed to delete cache $CACHE_ID ($CACHE_KEY)"
+            done

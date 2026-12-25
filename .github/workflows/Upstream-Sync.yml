@@ -47,6 +47,9 @@ jobs:
           # 需要完整历史计算 merge-base
           fetch-depth: 0
           persist-credentials: true
+          # 推送 workflow 改动/创建 PR 需要 workflow 权限，GITHUB_TOKEN 不具备；
+          # 配置了 SYNC_TOKEN 时优先使用，否则回退到内置 token。
+          token: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Ensure PyYAML(准备校验依赖)
         run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q --break-system-packages pyyaml
@@ -54,7 +57,7 @@ jobs:
       - name: Sync Upstream(同步上游并保留本地定制)
         id: sync
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
           UPSTREAM_REPO: VIKINGYFY/OpenWRT-CI
           UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
           BASE_BRANCH: main

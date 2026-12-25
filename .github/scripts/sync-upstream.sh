@@ -153,6 +153,12 @@ if [ "${#THEIRS[@]}" -gt 0 ]; then
 	NEED_PR=true
 	REASONS+=("有 ${#THEIRS[@]} 个非白名单文件冲突，已自动采用上游版本，需复核")
 fi
+if [ "${#KEPT[@]}" -gt 0 ]; then
+	# 白名单文件虽然保留了本地版本，但上游改动被丢弃了；
+	# 尤其是 WRT-CORE/Packages 等 CI 脚本，必须走 PR 人工复核，避免本地长期落后导致编译失败。
+	NEED_PR=true
+	REASONS+=("有 ${#KEPT[@]} 个白名单文件冲突，已保留本地版本，需复核上游改动")
+fi
 if [ "$VALIDATE_RC" -ne 0 ]; then
 	NEED_PR=true
 	REASONS+=("静态校验未通过")
