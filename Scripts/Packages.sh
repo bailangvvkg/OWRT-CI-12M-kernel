@@ -94,23 +94,26 @@ UPDATE_PACKAGE "qmodem-generic" "LianXia233/luci-app-qmodem-generic" "main"
 MIGRATE_RUST_PACKAGE_HELPERS() {
 	local makefile
 	while IFS= read -r -d '' makefile; do
-		if grep -Fq 'feeds/packages/lang/rust/rust-package.mk' "$makefile"; then
+		if grep -Fq 'rust-package.mk' "$makefile"; then
 			# Dynamic Rust binaries also need the target libstd package.
 			sed -i "s/\$(RUST_ARCH_DEPENDS)/\$(RUST_PKG_DEPENDS)/g" "$makefile"
 			# In-tree sources with a lockfile but no vendor tree need registry access.
-			if [[ -f ${makefile%/*}/src/Cargo.lock && ! -d ${makefile%/*}/src/vendor ]] && ! grep -q '^CARGO_PKG_ARGS' "$makefile"; then
-				sed -i '/^include .*rust-package\.mk$/a CARGO_PKG_ARGS:=--locked' "$makefile"
+			if [[ -f ${makefile%/*}/src/Cargo.lock && ! -d ${makefile%/*}/src/vendor ]] && ! grep -Eq '^[[:space:]]*CARGO_PKG_ARGS' "$makefile"; then
+				sed -i '/^[[:space:]]*include .*rust-package\.mk$/a CARGO_PKG_ARGS:=--locked' "$makefile"
 			fi
 		fi
-		sed -i \
-			-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|\$(TOPDIR)/include/rust-package.mk|g" \
-			-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-host-build.mk|\$(TOPDIR)/include/rust-host-build.mk|g" \
-			-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-values.mk|\$(TOPDIR)/include/rust-values.mk|g" \
-			-e '/^PKG_BUILD_DEPENDS:=rust\/host$/d' \
-			-e 's|^PKG_BUILD_DEPENDS:=rust/host[[:blank:]]\+|PKG_BUILD_DEPENDS:=|' \
+		sed -i -E \
+			-e 's|\$\(TOPDIR\)/feeds/packages/lang/rust/rust-package\.mk|\$(TOPDIR)/include/rust-package.mk|g' \
+			-e 's|\$\(TOPDIR\)/feeds/packages/lang/rust/rust-host-build\.mk|\$(TOPDIR)/include/rust-host-build.mk|g' \
+			-e 's|\$\(TOPDIR\)/feeds/packages/lang/rust/rust-values\.mk|\$(TOPDIR)/include/rust-values.mk|g' \
+			-e 's|\$\(TOPDIR\)/feeds/packages/lang/rust|\$(TOPDIR)/include|g' \
+			-e '/^[[:space:]]*PKG_BUILD_DEPENDS[[:space:]]*[:+]?=[[:space:]]*rust\/host[[:space:]]*$/d' \
+			-e 's/(PACKAGE_[A-Za-z0-9_]+:)?rust\/host[[:space:]]+//g' \
+			-e 's/[[:space:]]+(PACKAGE_[A-Za-z0-9_]+:)?rust\/host//g' \
+			-e '/^[[:space:]]*PKG_BUILD_DEPENDS[[:space:]]*[:+]?=[[:space:]]*$/d' \
 			"$makefile"
 	done < <(find ./package ./feeds -type f -name Makefile -exec grep -lZF \
-		-e 'feeds/packages/lang/rust/' -e 'PKG_BUILD_DEPENDS:=rust/host' {} +)
+		-e 'feeds/packages/lang/rust' -e 'rust/host' {} +)
 }
 MIGRATE_RUST_PACKAGE_HELPERS
 
@@ -809,14 +812,21 @@ EOF
 # 查看在线端
 git_package_clone https://github.com/zzsj0928/luci-app-pushbot luci-app-pushbot
 
-# 移除 openwrt feeds 自带的核心库
-rm -rf "$(FEEDS_WORK_DIR)"/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls}
+# 移除 openwrt feeds 自带的核心库（保留已适配新版 Rust 打包的 shadowsocks-rust / shadow-tls）
+rm -rf "$(FEEDS_WORK_DIR)"/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview}
 git_package_clone https://github.com/Openwrt-Passwall/openwrt-passwall-packages passwall-packages
 # passwall-packages 自带的 sing-box(1.14.3) 与 viking 仓库的 sing-box(1.15.0_alpha12) 同名,
 # 元数据扫描时后者被前者覆盖,导致 luci-app-homeproxy(依赖 sing-box>=1.15.0_alpha10)
 # 在 package/install 阶段依赖冲突(run 688/689 因此失败)。passwall 对 sing-box 无版本
 # 约束(仅 select PACKAGE_sing-box),删掉这份旧的,统一使用 viking 的新版。
 rm -rf "$(PACKAGE_WORK_DIR)"/passwall-packages/sing-box
+# passwall-packages 里的 Rust 包仍是旧版 rust-package.mk / 无 vendor 的 Makefile，
+# 新版 OpenWrt 核心 rust-package.mk 默认 --offline 会直接报缺 crate；
+# 这些包改用 feeds 里已适配核心 Rust 打包（vendor 或 --locked 在线拉取）的版本。
+rm -rf \
+	"$(PACKAGE_WORK_DIR)"/passwall-packages/shadowsocks-rust \
+	"$(PACKAGE_WORK_DIR)"/passwall-packages/shadow-tls \
+	"$(PACKAGE_WORK_DIR)"/passwall-packages/smartdns
 # 移除 openwrt feeds 过时的luci版本
 rm -rf "$(FEEDS_WORK_DIR)"/luci/applications/luci-app-passwall
 git_package_clone https://github.com/Openwrt-Passwall/openwrt-passwall passwall-luci
