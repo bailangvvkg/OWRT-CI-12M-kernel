@@ -97,8 +97,11 @@ MIGRATE_RUST_PACKAGE_HELPERS() {
 		if grep -Fq 'rust-package.mk' "$makefile"; then
 			# Dynamic Rust binaries also need the target libstd package.
 			sed -i "s/\$(RUST_ARCH_DEPENDS)/\$(RUST_PKG_DEPENDS)/g" "$makefile"
-			# In-tree sources with a lockfile but no vendor tree need registry access.
-			if [[ -f ${makefile%/*}/src/Cargo.lock && ! -d ${makefile%/*}/src/vendor ]] && ! grep -Eq '^[[:space:]]*CARGO_PKG_ARGS' "$makefile"; then
+			# Old-style packages (no vendor tarball/tree) need registry access instead
+			# of the core default --offline.
+			if ! grep -Eq '^[[:space:]]*CARGO_PKG_ARGS[[:space:]]*[:+]?=' "$makefile" &&
+			   ! grep -Eq 'cargo-vendor|vendor\.tar' "$makefile" &&
+			   [[ ! -d ${makefile%/*}/src/vendor ]]; then
 				sed -i '/^[[:space:]]*include .*rust-package\.mk$/a CARGO_PKG_ARGS:=--locked' "$makefile"
 			fi
 		fi
@@ -812,19 +815,18 @@ EOF
 # 查看在线端
 git_package_clone https://github.com/zzsj0928/luci-app-pushbot luci-app-pushbot
 
-# 移除 openwrt feeds 自带的核心库（保留已适配新版 Rust 打包的 shadowsocks-rust / shadow-tls）
-rm -rf "$(FEEDS_WORK_DIR)"/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview}
+# 移除 openwrt feeds 自带的核心库（保留已适配新版 Rust 打包的 shadow-tls）
+rm -rf "$(FEEDS_WORK_DIR)"/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview}
 git_package_clone https://github.com/Openwrt-Passwall/openwrt-passwall-packages passwall-packages
 # passwall-packages 自带的 sing-box(1.14.3) 与 viking 仓库的 sing-box(1.15.0_alpha12) 同名,
 # 元数据扫描时后者被前者覆盖,导致 luci-app-homeproxy(依赖 sing-box>=1.15.0_alpha10)
 # 在 package/install 阶段依赖冲突(run 688/689 因此失败)。passwall 对 sing-box 无版本
 # 约束(仅 select PACKAGE_sing-box),删掉这份旧的,统一使用 viking 的新版。
 rm -rf "$(PACKAGE_WORK_DIR)"/passwall-packages/sing-box
-# passwall-packages 里的 Rust 包仍是旧版 rust-package.mk / 无 vendor 的 Makefile，
-# 新版 OpenWrt 核心 rust-package.mk 默认 --offline 会直接报缺 crate；
-# 这些包改用 feeds 里已适配核心 Rust 打包（vendor 或 --locked 在线拉取）的版本。
+# passwall-packages 里的 shadow-tls / smartdns 仍是旧式 Rust Makefile；改用 feeds
+# 中已适配新版核心 Rust 打包的版本。shadowsocks-rust 保留 passwall 自带版本（1.25.0，
+# 走在线 crates 拉取，由下方 MIGRATE_RUST_PACKAGE_HELPERS 补 CARGO_PKG_ARGS:=--locked）。
 rm -rf \
-	"$(PACKAGE_WORK_DIR)"/passwall-packages/shadowsocks-rust \
 	"$(PACKAGE_WORK_DIR)"/passwall-packages/shadow-tls \
 	"$(PACKAGE_WORK_DIR)"/passwall-packages/smartdns
 # 移除 openwrt feeds 过时的luci版本
